@@ -2,6 +2,32 @@
 
 A Windows PC VR mod for Lucid Blocks, developed with Steam version 5.2.0 and a Quest 3 connected through Virtual Desktop using VDXR.
 
+## Compatibility baseline
+
+Recorded on **December 5, 2026**. These are the versions observed on the working PC and in the game's VR log. They provide a baseline for comparing later builds.
+
+| Component | Recorded version or build |
+| --- | --- |
+| Lucid Blocks for Windows | **5.2.0**, Steam app ID `3495730`, build ID `26206996`. [Steam store page](https://store.steampowered.com/app/3495730/Lucid_Blocks/) |
+| Lucid Blocks Windows depot | Depot `3495731`, manifest `8928890096935710417` |
+| Godot runtime included with Lucid Blocks | `4.6.stable.double.custom_build`, 64-bit Windows export with double-precision coordinates, using Forward+ |
+| GodotSteam included with Lucid Blocks | `4.17.1` |
+| Steam client for Windows | 64-bit package build `1794536281` |
+| Virtual Desktop Streamer for Windows | `1.34.25.0`. [Virtual Desktop](https://www.vrdesktop.net/) |
+| Virtual Desktop OpenXR runtime | **VDXR**, reported as `VirtualDesktopXR 1.1.0`. The game log reports an OpenXR `1.1.54` instance. |
+| Headset and controllers | Meta Quest 3 with Touch Plus controllers. The Quest OS and headset-side Virtual Desktop app versions were unavailable from the PC records. |
+| Windows | Windows 11 **24H2**, OS build `26100.9711` |
+| Graphics | AMD Radeon RX 9070 with Adrenalin `26.9.1`, Windows driver `32.0.31041.3013`, and Vulkan `1.4.349` as reported by the game |
+
+The repository includes the modified UGVR injector, its profile, and Godot's imported mod assets. Install Lucid Blocks and your OpenXR runtime separately. The game supplies its own Godot and GodotSteam binaries. The Quest 3 setup above uses VDXR and runs without SteamVR.
+
+### Checking a newer build
+
+- To identify the Steam build, open `steamapps/appmanifest_3495730.acf` in the Steam library and check `buildid` and `InstalledDepots`.
+- To confirm the engine and OpenXR runtime, launch once and check the startup lines in `%APPDATA%\lucid blocks\logs\godot.log`.
+- The recorded `lucid-blocks.exe` SHA-256 is `cb6ea42754ba9075f4fc2141aec39a13159da7ddf835f13334d367e9fbc4a558`. From the game folder, use `Get-FileHash .\lucid-blocks.exe -Algorithm SHA256` in PowerShell to compare the executable.
+- After a game update, check that the title menu and crafting drag work, that movement follows the headset, and that projectiles, melee, and block placement follow the right-hand guide. The mod hooks into the game's player, inventory, and environment nodes, so a game update can change those behaviors even if VR still starts.
+
 ## Install
 
 1. Close Lucid Blocks. In Steam, right-click the game and choose **Manage → Browse local files**.

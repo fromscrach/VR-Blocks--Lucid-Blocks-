@@ -36,6 +36,7 @@ var _mouse_last := Vector2.ZERO
 # Enabled by games that map the panel directly to the root viewport's logical size.
 var input_in_viewport_coordinates := false
 var report_touch_events := true
+var inventory_drag_adapter: Node
 
 
 func _ready():
@@ -190,7 +191,11 @@ func _report_mouse_down(button_type: MouseButton, at : Vector2) -> void:
 	event.position = at
 	event.global_position = at
 	event.button_mask = 1
+	var adapter = inventory_drag_adapter if button_type == MOUSE_BUTTON_LEFT and is_instance_valid(inventory_drag_adapter) else null
+	var already_holding: bool = adapter != null and is_instance_valid(adapter.lucid_inventory_held_item())
 	_viewport.push_input(event, input_in_viewport_coordinates)
+	if adapter != null:
+		adapter.lucid_inventory_pointer_down(at, already_holding)
 
 
 # Report mouse-up event
@@ -205,6 +210,8 @@ func _report_mouse_up(button_type: MouseButton, at : Vector2) -> void:
 	event.global_position = at
 	event.button_mask = 0
 	_viewport.push_input(event, input_in_viewport_coordinates)
+	if is_instance_valid(inventory_drag_adapter) and button_type == MOUSE_BUTTON_LEFT:
+		inventory_drag_adapter.lucid_inventory_pointer_up(at)
 
 
 # Report mouse-move event
@@ -216,6 +223,8 @@ func _report_mouse_move(pressed : bool, from : Vector2, to : Vector2) -> void:
 	event.button_mask = 1 if pressed else 0
 	event.pressure = 1.0 if pressed else 0.0
 	_viewport.push_input(event, input_in_viewport_coordinates)
+	if is_instance_valid(inventory_drag_adapter):
+		inventory_drag_adapter.lucid_inventory_pointer_move(to)
 
 
 # Find the next free touch index

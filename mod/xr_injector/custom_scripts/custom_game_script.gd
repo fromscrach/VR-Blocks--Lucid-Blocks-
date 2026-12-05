@@ -440,6 +440,7 @@ func _update_lucid_blocks_vr() -> void:
 	_lucid_update_combat_haptics()
 	_lucid_update_aiming_line()
 	_lucid_update_held_prop()
+	_lucid_update_hand_visibility()
 	_lucid_update_compact_hotbar(xr_scene.xr_main_viewport2d_in_3d)
 
 
@@ -516,6 +517,7 @@ func _sync_lucid_ui_coordinates(panel: Node3D) -> void:
 		return
 	body.input_in_viewport_coordinates = true
 	body.report_touch_events = false
+	_lucid_set_inventory_pointer(body)
 	if panel.viewport_size != logical_size:
 		panel.set_viewport_size(logical_size)
 		print("Lucid Blocks VR UI logical size: ", logical_size)
@@ -600,7 +602,12 @@ var lucid_hotbar_quad: MeshInstance3D
 var lucid_hotbar_material: ShaderMaterial
 var lucid_aiming_line: MeshInstance3D
 
+const LUCID_BLOCK_PLACEMENT_SCRIPTS = ["held_block"]
+
 func _lucid_has_projectile_item() -> bool:
+	return _lucid_held_item_uses_script(LUCID_PROJECTILE_SCRIPTS)
+
+func _lucid_held_item_uses_script(script_names: Array) -> bool:
 	if not is_instance_valid(lucid_player):
 		return false
 	var item: Object = lucid_player.get("held_item")
@@ -608,7 +615,7 @@ func _lucid_has_projectile_item() -> bool:
 		return false
 	var script := item.get_script() as Script
 	while script != null:
-		if script.resource_path.get_file().get_basename() in LUCID_PROJECTILE_SCRIPTS:
+		if script.resource_path.get_file().get_basename() in script_names:
 			return true
 		script = script.get_base_script()
 	return false
@@ -646,19 +653,23 @@ func _lucid_update_gameplay_aim() -> void:
 		return
 	var head_origin := hmd.global_position
 	var head_direction := -hmd.global_basis.z.normalized()
-	var shooting: bool = _lucid_has_projectile_item() and is_instance_valid(right_controller) and right_controller.get_is_active()
-	var shot_pose := right_controller.global_transform if shooting else Transform3D.IDENTITY
-	var shot_direction := -shot_pose.basis.z.normalized()
-	var shot_origin := _lucid_hand_guide_origin(shot_pose)
-	var hand_marker := lucid_player.get("hand") as Node3D if shooting else null
+	var hand_available := is_instance_valid(right_controller) and right_controller.get_is_active()
+	var shooting := hand_available and _lucid_has_projectile_item()
+	var melee: bool = hand_available and lucid_routed_actions.get(&"grip") == &"attack"
+	var mining: bool = lucid_routed_actions.get(&"trigger") == &"attack"
+	var placing: bool = hand_available and not mining and _lucid_held_item_uses_script(LUCID_BLOCK_PLACEMENT_SCRIPTS)
+	var hand_pose := right_controller.global_transform if hand_available else Transform3D.IDENTITY
+	var hand_direction := -hand_pose.basis.z.normalized()
+	var hand_origin := _lucid_hand_guide_origin(hand_pose)
+	var hand_marker := lucid_player.get("hand") as Node3D if shooting or melee else null
 	var held := lucid_player.get("held_item") as Node3D if shooting else null
 	var gun_ray := _lucid_firing_gun_ray(held)
 	var active_nodes: Array = [hand_marker, gun_ray]
 	active_nodes.append_array(lucid_rays)
 	_lucid_restore_targeting_transforms(active_nodes)
-	_lucid_align_targeting_node(hand_marker, shot_origin)
+	_lucid_align_targeting_node(hand_marker, hand_origin)
 	if is_instance_valid(gun_ray):
-		_lucid_align_targeting_node(gun_ray, shot_origin)
+		_lucid_align_targeting_node(gun_ray, hand_origin)
 		# HeldGun writes a world-space shot vector into this ray's local target.
 		gun_ray.global_basis = Basis.IDENTITY
 
@@ -666,14 +677,13 @@ func _lucid_update_gameplay_aim() -> void:
 		var ray := lucid_rays[i]
 		if not is_instance_valid(ray):
 			continue
-		var origin := head_origin
-		var endpoint := head_origin + head_direction * lucid_ray_lengths[i]
-		if shooting and ray.name == &"AimRayCast3D":
-			origin = shot_origin
-			endpoint = shot_origin + shot_direction * lucid_ray_lengths[i]
-		elif is_instance_valid(gun_ray) and ray.name == &"InteractRayCast3D":
+		var uses_hand: bool = melee or placing or (shooting and ray.name == &"AimRayCast3D")
+		var origin := hand_origin if uses_hand else head_origin
+		var direction := hand_direction if uses_hand else head_direction
+		var endpoint := origin + direction * lucid_ray_lengths[i]
+		if is_instance_valid(gun_ray) and ray.name == &"InteractRayCast3D":
 			# The gun reads this start position. Keep the interaction endpoint on gaze.
-			origin = shot_origin
+			origin = hand_origin
 		_lucid_align_targeting_node(ray, origin)
 		ray.target_position = ray.to_local(endpoint)
 		ray.force_raycast_update()
@@ -994,7 +1004,6 @@ var lucid_held_prop: MeshInstance3D
 var lucid_held_prop_material: StandardMaterial3D
 var lucid_held_prop_source: Node3D
 var lucid_held_prop_item: Resource
-var lucid_grasping_hand: Node3D
 var lucid_hidden_item_meshes: Dictionary = {}
 
 func _lucid_update_held_prop() -> void:
@@ -1016,10 +1025,6 @@ func _lucid_update_held_prop() -> void:
 	lucid_held_prop_anchor.position = Vector3(0.01, -0.05, 0.01) * scale_factor
 	lucid_held_prop_anchor.scale = Vector3.ONE * scale_factor
 	lucid_held_prop_anchor.show()
-	if is_instance_valid(xr_scene.xr_right_hand):
-		lucid_grasping_hand = xr_scene.xr_right_hand
-		var grip := clampf(right_controller.get_float("grip"), 0.0, 1.0)
-		lucid_grasping_hand.force_grip_trigger(lerpf(0.30, 1.0, grip))
 
 func _lucid_set_held_prop(held: Node3D, item: Resource) -> bool:
 	var native_cube := held.find_child("Cube", true, false) as MeshInstance3D
@@ -1076,9 +1081,6 @@ func _lucid_set_held_prop(held: Node3D, item: Resource) -> bool:
 	return true
 
 func _lucid_clear_held_prop() -> void:
-	if is_instance_valid(lucid_grasping_hand):
-		lucid_grasping_hand.force_grip_trigger()
-		lucid_grasping_hand = null
 	if is_instance_valid(lucid_held_prop_anchor) and lucid_held_prop_anchor.visible:
 		lucid_held_prop_anchor.hide()
 	for source in lucid_hidden_item_meshes:
@@ -1145,3 +1147,65 @@ func _lucid_sample_combat_pulse(now: int, mining: bool, attacking: bool, firing:
 		lucid_next_mining_pulse_ms = now + LUCID_MINING_PULSE_INTERVAL_MS
 		return Vector2(0.48, 0.06)
 	return Vector2.ZERO
+
+const LUCID_INVENTORY_DRAG_DISTANCE := 5.0
+var lucid_inventory_slots: Script
+var lucid_inventory_cursor_item: Control
+var lucid_inventory_picked_item: Control
+var lucid_inventory_press_at := Vector2.ZERO
+
+func _lucid_set_inventory_pointer(body: Node) -> void:
+	var inventory_open: bool = _lucid_is_game_menu_open() and lucid_game_menu.has_method("is_inventory_open") and lucid_game_menu.call("is_inventory_open")
+	if inventory_open and lucid_inventory_slots == null:
+		lucid_inventory_slots = load("res://main/ui/menu/game_menu/inventory_widget/inventory_slot/inventory_slot.gd") as Script
+	body.inventory_drag_adapter = self if inventory_open and lucid_inventory_slots != null else null
+	if body.inventory_drag_adapter == null:
+		lucid_inventory_picked_item = null
+		_lucid_set_inventory_cursor_item(null)
+
+func lucid_inventory_held_item() -> Control:
+	if lucid_inventory_slots == null:
+		return null
+	var item := lucid_inventory_slots.get("held_item") as Control
+	return item if is_instance_valid(item) and not item.is_queued_for_deletion() else null
+
+func lucid_inventory_pointer_down(at: Vector2, already_holding: bool) -> void:
+	lucid_inventory_picked_item = lucid_inventory_held_item() if not already_holding else null
+	lucid_inventory_press_at = at
+	lucid_inventory_pointer_move(at)
+
+func lucid_inventory_pointer_move(at: Vector2) -> void:
+	_lucid_set_inventory_cursor_item(lucid_inventory_held_item())
+	if is_instance_valid(lucid_inventory_cursor_item):
+		var offset: Vector2 = lucid_inventory_cursor_item.get("follow_mouse_offset")
+		var canvas_point := lucid_inventory_cursor_item.get_canvas_transform().affine_inverse() * at
+		lucid_inventory_cursor_item.global_position = canvas_point + offset
+
+func lucid_inventory_pointer_up(at: Vector2) -> void:
+	lucid_inventory_pointer_move(at)
+	var item := lucid_inventory_picked_item
+	lucid_inventory_picked_item = null
+	if not is_instance_valid(item) or item != lucid_inventory_held_item() or at.distance_to(lucid_inventory_press_at) < LUCID_INVENTORY_DRAG_DISTANCE:
+		return
+	var slot := lucid_inventory_slots.get("hovered_slot") as Control
+	if is_instance_valid(slot) and slot.is_visible_in_tree() and slot.get("can_accept") and not slot.get("locked") and not slot.get("unavailable"):
+		lucid_inventory_slots.call("drop", slot)
+		_lucid_set_inventory_cursor_item(lucid_inventory_held_item())
+
+func _lucid_set_inventory_cursor_item(item: Control) -> void:
+	if lucid_inventory_cursor_item == item:
+		return
+	if is_instance_valid(lucid_inventory_cursor_item) and not lucid_inventory_cursor_item.is_queued_for_deletion():
+		lucid_inventory_cursor_item.set_process(true)
+	lucid_inventory_cursor_item = item
+	if is_instance_valid(item):
+		# Keep the game's follow_mouse flag and offset. Only replace its update source.
+		item.set_process(false)
+
+
+func _lucid_update_hand_visibility() -> void:
+	var item_visible := is_instance_valid(lucid_held_prop_anchor) and lucid_held_prop_anchor.visible
+	var show_hands: bool = xr_scene.show_xr_hands and not item_visible
+	for hand in [xr_scene.xr_left_hand, xr_scene.xr_right_hand]:
+		if is_instance_valid(hand) and hand.visible != show_hands:
+			hand.visible = show_hands

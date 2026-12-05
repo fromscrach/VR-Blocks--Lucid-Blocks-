@@ -37,9 +37,11 @@ If the game opens in flatscreen, check that `override.cfg` is next to the execut
 | Squeeze left grip + click left stick | Pause |
 | Squeeze left grip + move left stick | D-pad |
 
-The selected hotbar item appears in your right hand during play. Blocks and items with meshes use their in-game models, and other items use their inventory icons. An empty slot leaves your hand empty.
+The selected hotbar item follows your right controller during play. Blocks and items with meshes use their in-game models, and other items use their inventory icons. Both hand models are hidden while the item is visible and return when you select an empty slot.
 
-The right controller projects a fixed 10-foot guide during play. Projectile weapons launch and aim along that guide, subject to the weapon's spread and projectile physics. Mining, melee, and interaction cast from the headset's eye position. The right controller pulses once when an attack starts and lightly repeats while a block is being mined.
+The right controller projects a fixed 10-foot guide during play. Block placement and melee use its direction, and projectile weapons launch along it subject to weapon spread and projectile physics. Mining and other interactions use the headset's eye position. The right controller pulses once when an attack starts and lightly repeats while a block is being mined.
+
+In the crafting menu, hold the trigger over an item, move the pointer to a valid slot, and release to drop it. A short click also works for the game's usual pick-up and click-to-place behavior.
 
 Eye height calibrates to the original game camera when you first enter gameplay. Look from your normal playing position as the world loads. Physical crouching still lowers your view after calibration.
 

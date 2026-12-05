@@ -28,15 +28,16 @@ If the game opens in flatscreen, check that `override.cfg` is next to the execut
 | Left stick | Move relative to where you look |
 | Right stick | Snap turn |
 | Left stick click / right stick click | Previous / next hotbar slot |
-| Right trigger | Attack or fire a projectile weapon. In menus, point at a button and pull the trigger to click. |
+| Right trigger | Attack or fire a projectile weapon. In menus, point and pull the trigger to click. In the inventory, hold the trigger to drag and release it to drop. |
 | Right grip | Use the available interaction, or mine when there is no use action |
 | A | Jump |
+| Hold B for about 0.65 seconds | Escape |
 | Tap Y | Inventory |
 | Hold Y for about 0.65 seconds | Toggle the full UI. The hotbar and hearts remain visible in the compact HUD during gameplay. |
 | Squeeze left grip + click left stick | Pause |
 | Squeeze left grip + move left stick | D-pad |
 
-The targeting line extends up to about 10 feet. It indicates controller aim for projectile weapons and headset targeting for tools, interaction, and empty hands. The VR sky uses the game’s native background renderer, with distance fog and volumetric fog disabled.
+The right controller projects a fixed 10-foot guide during play. Projectile weapons aim from the controller. Movement, mining, and interaction still follow the headset. The sky uses the native background renderer, with distance fog and volumetric fog disabled.
 
 ## Flatscreen and removal
 

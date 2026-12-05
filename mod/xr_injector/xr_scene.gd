@@ -559,6 +559,10 @@ func handle_primary_xr_inputs(button):
 		# If we're using a special gesture, don't trigger the underlying game action
 		return
 	
+	if button == "by_button" and primary_controller == xr_right_controller and is_instance_valid(custom_game_script):
+		custom_game_script.lucid_start_b_hold()
+		return
+
 	# Block other inputs if ugvr menu is up to prevent game actions while using ugvr menu
 	if ugvr_menu_showing:
 		return
@@ -583,6 +587,9 @@ func handle_primary_xr_inputs(button):
 	
 # Handle release of buttons on primary controller
 func handle_primary_xr_release(button):
+	if button == "by_button" and primary_controller == xr_right_controller and is_instance_valid(custom_game_script):
+		if custom_game_script.lucid_finish_b_hold(primary_action_map[button]):
+			return
 	if button == "grip_click":
 		return
 	if button == "by_button" and primary_controller == xr_left_controller and is_instance_valid(custom_game_script):
@@ -630,6 +637,10 @@ func handle_secondary_xr_inputs(button):
 		return
 
 	
+	if button == "by_button" and secondary_controller == xr_right_controller and is_instance_valid(custom_game_script):
+		custom_game_script.lucid_start_b_hold()
+		return
+
 	# Block other inputs if ugvr menu is up to prevent game actions while using ugvr menu
 	if ugvr_menu_showing:
 		return
@@ -658,6 +669,9 @@ func handle_secondary_xr_inputs(button):
 	
 # Handle release of buttons on VR Controller assigned as secondary	
 func handle_secondary_xr_release(button):
+	if button == "by_button" and secondary_controller == xr_right_controller and is_instance_valid(custom_game_script):
+		if custom_game_script.lucid_finish_b_hold(secondary_action_map[button]):
+			return
 	if button == "grip_click":
 		return
 	if button == "by_button" and secondary_controller == xr_left_controller and is_instance_valid(custom_game_script):
@@ -698,7 +712,8 @@ func handle_primary_xr_float(button, value):
 	if button == "trigger":
 		var event = InputEventJoypadMotion.new()
 		event.axis = JOY_AXIS_TRIGGER_RIGHT
-		event.axis_value = value
+		# A VR pointer click must not also request inventory quick transfer.
+		event.axis_value = 0.0 if xr_pointer.enabled else value
 		Input.parse_input_event(event)
 		
 
@@ -718,7 +733,8 @@ func handle_secondary_xr_float(button, value):
 	if button == "trigger":
 		var event = InputEventJoypadMotion.new()
 		event.axis = JOY_AXIS_TRIGGER_LEFT
-		event.axis_value = value
+		# A VR pointer click must not also request inventory quick transfer.
+		event.axis_value = 0.0 if xr_pointer.enabled else value
 		Input.parse_input_event(event)
 		
 

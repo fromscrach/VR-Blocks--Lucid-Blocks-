@@ -51,8 +51,7 @@ func _ready():
 # Called only once after xr scene and all convenience variables are set, insert any code you want to run then here
 # Note that you can now access any of the xr scene variables directly at this point, example: xr_scene.xr_pointer.enabled=false
 func _on_xr_setup_run_once():
-	# Example: This automatically shows the game controls for 30 seconds once xr is set up
-	show_vr_control_mapping(30.0)
+	pass
 
 # Called every frame. 'delta' is the elapsed time since the previous frame.
 func _process(delta):
@@ -417,6 +416,7 @@ func _update_lucid_blocks_vr() -> void:
 		_lucid_set_routed_action(&"grip", false, &"")
 	_lucid_update_background_sky.call_deferred()
 	_lucid_check_y_hold()
+	_lucid_check_b_hold()
 	_lucid_update_ui_visibility()
 	_sync_lucid_ui_coordinates(xr_scene.xr_main_viewport2d_in_3d)
 	_place_lucid_menu_panel(xr_scene.xr_main_viewport2d_in_3d, playing)
@@ -431,6 +431,7 @@ func _update_lucid_blocks_vr() -> void:
 	if is_instance_valid(active_flat_screen_camera3D) and (not is_instance_valid(lucid_camera) or lucid_camera != active_flat_screen_camera3D):
 		_find_lucid_rays(active_flat_screen_camera3D)
 	_lucid_update_gameplay_aim()
+	_lucid_update_aiming_line()
 	_lucid_update_compact_hotbar(xr_scene.xr_main_viewport2d_in_3d)
 
 
@@ -500,6 +501,7 @@ func _sync_lucid_ui_coordinates(panel: Node3D) -> void:
 	if body._viewport != root:
 		return
 	body.input_in_viewport_coordinates = true
+	body.report_touch_events = false
 	if panel.viewport_size != logical_size:
 		panel.set_viewport_size(logical_size)
 		print("Lucid Blocks VR UI logical size: ", logical_size)
@@ -526,10 +528,10 @@ func lucid_finish_y_hold(button_index: int) -> bool:
 	_lucid_check_y_hold()
 	lucid_y_started_ms = -1
 	if not lucid_y_used_for_toggle:
-		_lucid_send_short_y(button_index)
+		_lucid_send_short_button(button_index)
 	return true
 
-func _lucid_send_short_y(button_index: int) -> void:
+func _lucid_send_short_button(button_index: int) -> void:
 	var event := InputEventJoypadButton.new()
 	event.button_index = button_index
 	event.pressed = true
@@ -590,13 +592,9 @@ func _lucid_has_projectile_item() -> bool:
 
 func _lucid_update_gameplay_aim() -> void:
 	if not lucid_playing:
-		if is_instance_valid(lucid_aiming_line):
-			lucid_aiming_line.hide()
 		return
 	var head_direction := -hmd.global_basis.z.normalized()
 	var shooting: bool = _lucid_has_projectile_item() and primary_controller.get_is_active()
-	var line_ray: RayCast3D
-	var line_direction := head_direction
 	for i in lucid_rays.size():
 		var ray := lucid_rays[i]
 		if not is_instance_valid(ray):
@@ -605,23 +603,22 @@ func _lucid_update_gameplay_aim() -> void:
 		var direction: Vector3 = -primary_controller.global_basis.z.normalized() if controller_aim else head_direction
 		ray.target_position = ray.to_local(ray.global_position + direction * lucid_ray_lengths[i])
 		ray.force_raycast_update()
-		if controller_aim or (not shooting and ray.name == &"InteractRayCast3D"):
-			line_ray = ray
-			line_direction = direction
-	if is_instance_valid(line_ray) and primary_controller.get_is_active():
-		_lucid_place_aiming_line(line_ray, line_direction)
-	elif is_instance_valid(lucid_aiming_line):
-		lucid_aiming_line.hide()
 
+func _lucid_update_aiming_line() -> void:
+	if not lucid_playing or not is_instance_valid(right_controller) or not right_controller.get_is_active():
+		if is_instance_valid(lucid_aiming_line):
+			lucid_aiming_line.hide()
+		return
+	_lucid_place_hand_line(right_controller.global_transform)
 
-func _lucid_place_aiming_line(ray: RayCast3D, direction: Vector3) -> void:
+func _lucid_place_hand_line(hand_pose: Transform3D) -> void:
 	if not is_instance_valid(lucid_aiming_line):
 		lucid_aiming_line = MeshInstance3D.new()
 		lucid_aiming_line.name = "LucidAimingLine"
 		var cylinder := CylinderMesh.new()
 		cylinder.radial_segments = 8
 		cylinder.rings = 1
-		cylinder.top_radius = 0.0025 * XRServer.world_scale
+		cylinder.top_radius = 0.0025
 		cylinder.bottom_radius = cylinder.top_radius
 		lucid_aiming_line.mesh = cylinder
 		var line_material := StandardMaterial3D.new()
@@ -631,21 +628,13 @@ func _lucid_place_aiming_line(ray: RayCast3D, direction: Vector3) -> void:
 		lucid_aiming_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(lucid_aiming_line)
 	var world_scale := XRServer.world_scale
-	var start: Vector3 = primary_controller.global_position + direction * 0.04 * world_scale
-	var target := ray.global_position + direction * maxf(ray.target_position.length(), start.distance_to(ray.global_position) + 3.048 * world_scale)
-	if ray.is_colliding():
-		target = ray.get_collision_point()
-	var toward_target := target - start
-	if toward_target.dot(direction) <= 0.0:
-		lucid_aiming_line.hide()
-		return
-	var beam := toward_target.limit_length(3.048 * world_scale)
-	var length := beam.length()
+	var direction := -hand_pose.basis.z.normalized()
+	var start := hand_pose.origin + direction * 0.04 * world_scale
+	var length := 3.048 * world_scale
 	var mesh := lucid_aiming_line.mesh as CylinderMesh
-	# Scale the reusable cylinder instead of rebuilding it as the hit range changes.
 	lucid_aiming_line.global_transform = Transform3D(
-		Basis(Quaternion(Vector3.UP, beam / length)).scaled_local(Vector3(1.0, length / mesh.height, 1.0)),
-		start + beam * 0.5
+		Basis(Quaternion(Vector3.UP, direction)).scaled_local(Vector3(world_scale, length / mesh.height, world_scale)),
+		start + direction * length * 0.5
 	)
 	lucid_aiming_line.show()
 
@@ -807,7 +796,7 @@ func _lucid_set_routed_action(source: StringName, pressed: bool, action: StringN
 
 var lucid_sky_plane: MeshInstance3D
 var lucid_background_sky: Sky
-var lucid_sky_material: ProceduralSkyMaterial
+var lucid_sky_material: ShaderMaterial
 var lucid_sky_update_ms := 0
 
 func _lucid_update_background_sky() -> void:
@@ -819,35 +808,90 @@ func _lucid_update_background_sky() -> void:
 	var environment := world.environment
 	environment.fog_enabled = false
 	environment.volumetric_fog_enabled = false
-	if not is_instance_valid(lucid_sky_plane):
-		return
-	# Keep the game's native special skies. Replace only its flat background
-	# when the original screen-space sky plane would have provided the sky.
+	# Preserve native skies supplied by the game.
 	if environment.background_mode == Environment.BG_SKY and environment.sky != null and environment.sky != lucid_background_sky:
 		return
-	if environment.background_mode != Environment.BG_COLOR and (lucid_background_sky == null or environment.sky != lucid_background_sky):
+	if environment.background_mode not in [Environment.BG_CLEAR_COLOR, Environment.BG_COLOR, Environment.BG_SKY]:
 		return
-	if not lucid_sky_plane.is_visible_in_tree():
+	if not lucid_playing and (not is_instance_valid(lucid_sky_plane) or not lucid_sky_plane.is_visible_in_tree()):
 		return
 	if lucid_background_sky == null:
-		lucid_sky_material = ProceduralSkyMaterial.new()
-		lucid_sky_material.sun_angle_max = 0.0
+		lucid_sky_material = ShaderMaterial.new()
+		var shader := Shader.new()
+		shader.code = """
+shader_type sky;
+uniform vec4 top_color : source_color = vec4(0.08, 0.36, 0.60, 1.0);
+uniform vec4 horizon_color : source_color = vec4(0.45, 0.63, 0.77, 1.0);
+uniform sampler2D clouds : hint_default_black, repeat_enable, filter_linear;
+uniform sampler2D coverage : hint_default_black, repeat_enable, filter_linear;
+uniform sampler2D stars : hint_default_black, repeat_enable, filter_linear;
+
+void sky() {
+	float elevation = max(EYEDIR.y, 0.0);
+	vec3 tint = mix(horizon_color.rgb, top_color.rgb, smoothstep(0.0, 0.85, elevation));
+	tint = mix(tint, horizon_color.rgb * 0.42, smoothstep(0.0, 0.75, -EYEDIR.y));
+	vec2 uv = EYEDIR.xz / max(0.12, 1.0 + EYEDIR.y) * 0.70 + vec2(0.45, 0.55);
+	float cloud = texture(clouds, uv).r * (1.0 - texture(coverage, uv).r);
+	float light = clamp(max(tint.r, max(tint.g, tint.b)), 0.0, 1.0);
+	float band = smoothstep(0.02, 0.24, elevation);
+	tint = mix(tint, mix(vec3(0.11), vec3(0.92), light), smoothstep(0.19, 0.69, cloud) * band * 0.56);
+	tint += texture(stars, uv).rgb * (1.0 - smoothstep(0.07, 0.34, light)) * band * 0.60;
+	COLOR = tint;
+}
+"""
+		lucid_sky_material.shader = shader
 		lucid_background_sky = Sky.new()
 		lucid_background_sky.sky_material = lucid_sky_material
 		lucid_background_sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		lucid_background_sky.radiance_size = Sky.RADIANCE_SIZE_64
 	var now := Time.get_ticks_msec()
-	if now >= lucid_sky_update_ms:
+	if is_instance_valid(lucid_sky_plane) and now >= lucid_sky_update_ms:
 		lucid_sky_update_ms = now + 250
 		var source := lucid_sky_plane.get_active_material(0) as ShaderMaterial
 		if source != null:
-			var top: Color = source.get_shader_parameter("sky_base_color")
-			var horizon: Color = source.get_shader_parameter("sky_horizon_color")
-			lucid_sky_material.sky_top_color = top
-			lucid_sky_material.sky_horizon_color = horizon
-			lucid_sky_material.ground_horizon_color = horizon
-			lucid_sky_material.ground_bottom_color = horizon.darkened(0.35)
+			_lucid_copy_sky_parameter(source, &"sky_base_color", &"top_color")
+			_lucid_copy_sky_parameter(source, &"sky_horizon_color", &"horizon_color")
+			_lucid_copy_sky_parameter(source, &"cloud_texture", &"clouds")
+			_lucid_copy_sky_parameter(source, &"cloud_coverage_texture", &"coverage")
+			_lucid_copy_sky_parameter(source, &"star_texture", &"stars")
 	if environment.sky != lucid_background_sky:
 		environment.sky = lucid_background_sky
 	if environment.background_mode != Environment.BG_SKY:
 		environment.background_mode = Environment.BG_SKY
+
+func _lucid_copy_sky_parameter(source: ShaderMaterial, source_name: StringName, target_name: StringName) -> void:
+	var value: Variant = source.get_shader_parameter(source_name)
+	if value != null and value != lucid_sky_material.get_shader_parameter(target_name):
+		lucid_sky_material.set_shader_parameter(target_name, value)
+
+var lucid_b_started_ms := -1
+var lucid_b_sent_escape := false
+
+func lucid_start_b_hold() -> void:
+	if lucid_b_started_ms < 0:
+		lucid_b_started_ms = Time.get_ticks_msec()
+		lucid_b_sent_escape = false
+
+func lucid_finish_b_hold(button_index: int) -> bool:
+	if lucid_b_started_ms < 0:
+		return false
+	_lucid_check_b_hold()
+	lucid_b_started_ms = -1
+	if not lucid_b_sent_escape:
+		_lucid_send_short_button(button_index)
+	return true
+
+func _lucid_check_b_hold() -> void:
+	if lucid_b_started_ms < 0 or lucid_b_sent_escape or Time.get_ticks_msec() - lucid_b_started_ms < LUCID_UI_HOLD_MS:
+		return
+	lucid_b_sent_escape = true
+	var key := InputEventKey.new()
+	key.keycode = KEY_ESCAPE
+	key.physical_keycode = KEY_ESCAPE
+	key.pressed = true
+	Input.parse_input_event(key)
+	await get_tree().create_timer(0.06).timeout
+	var release := InputEventKey.new()
+	release.keycode = KEY_ESCAPE
+	release.physical_keycode = KEY_ESCAPE
+	Input.parse_input_event(release)

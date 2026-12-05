@@ -28,16 +28,22 @@ If the game opens in flatscreen, check that `override.cfg` is next to the execut
 | Left stick | Move relative to where you look |
 | Right stick | Snap turn |
 | Left stick click / right stick click | Previous / next hotbar slot |
-| Right trigger | Attack or fire a projectile weapon. In menus, point and pull the trigger to click. In the inventory, hold the trigger to drag and release it to drop. |
-| Right grip | Use the available interaction, or mine when there is no use action |
+| Right trigger | Use the available interaction, or mine when there is no use action. In menus, pull to click. In the inventory, hold to drag and release to drop. |
+| Right grip | Attack or fire the equipped projectile weapon |
 | A | Jump |
 | Hold B for about 0.65 seconds | Escape |
 | Tap Y | Inventory |
-| Hold Y for about 0.65 seconds | Toggle the full UI. The hotbar and hearts remain visible in the compact HUD during gameplay. |
+| Hold Y for about 0.65 seconds | Toggle the gameplay HUD. The hotbar and hearts remain visible in compact mode. Inventory and pause still open at full size. |
 | Squeeze left grip + click left stick | Pause |
 | Squeeze left grip + move left stick | D-pad |
 
-The right controller projects a fixed 10-foot guide during play. Projectile weapons aim from the controller. Movement, mining, and interaction still follow the headset. The sky uses the native background renderer, with distance fog and volumetric fog disabled.
+The selected hotbar item appears in your right hand during play. Blocks and items with meshes use their in-game models, and other items use their inventory icons. An empty slot leaves your hand empty.
+
+The right controller projects a fixed 10-foot guide during play. Projectile weapons launch and aim along that guide, subject to the weapon's spread and projectile physics. Mining, melee, and interaction cast from the headset's eye position. The right controller pulses once when an attack starts and lightly repeats while a block is being mined.
+
+Eye height calibrates to the original game camera when you first enter gameplay. Look from your normal playing position as the world loads. Physical crouching still lowers your view after calibration.
+
+The sky uses the native background renderer. Regular distance fog follows the game's settings, and VR volumetric fog runs at half the density the game calculates for the current biome.
 
 ## Flatscreen and removal
 

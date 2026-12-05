@@ -55,6 +55,7 @@ func _on_xr_setup_run_once():
 
 # Called every frame. 'delta' is the elapsed time since the previous frame.
 func _process(delta):
+	_lucid_restore_volumetric_fog()
 	# Don't try to run code if xr_scene not set yet
 	if not xr_scene:
 		return
@@ -394,6 +395,7 @@ var lucid_rays: Array[RayCast3D] = []
 var lucid_ray_lengths: Array[float] = []
 var lucid_sky_hook_connected := false
 var lucid_pointer_suspended := false
+var lucid_game_menu: Control
 
 func _update_lucid_blocks_vr() -> void:
 	var interface := XRServer.find_interface("OpenXR")
@@ -410,6 +412,8 @@ func _update_lucid_blocks_vr() -> void:
 	var playing := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if mouse_handler != null:
 		playing = playing or mouse_handler.get("captured") == true
+	var game_menu_open := _lucid_is_game_menu_open()
+	playing = playing and not game_menu_open and not get_tree().paused
 	lucid_playing = playing and not xr_scene.ugvr_menu_showing
 	if not lucid_playing:
 		_lucid_set_routed_action(&"trigger", false, &"")
@@ -424,20 +428,25 @@ func _update_lucid_blocks_vr() -> void:
 		if xr_scene.xr_pointer.enabled:
 			xr_scene.xr_pointer.set_enabled(false)
 			lucid_pointer_suspended = true
-	elif lucid_pointer_suspended:
-		xr_scene.xr_pointer.set_enabled(true)
+	elif not xr_scene.ugvr_menu_showing and (game_menu_open or lucid_pointer_suspended):
+		if not xr_scene.xr_pointer.enabled:
+			xr_scene.xr_pointer.set_enabled(true)
 		lucid_pointer_suspended = false
 
 	if is_instance_valid(active_flat_screen_camera3D) and (not is_instance_valid(lucid_camera) or lucid_camera != active_flat_screen_camera3D):
 		_find_lucid_rays(active_flat_screen_camera3D)
+	_lucid_sync_eye_height()
 	_lucid_update_gameplay_aim()
+	_lucid_update_combat_haptics()
 	_lucid_update_aiming_line()
+	_lucid_update_held_prop()
 	_lucid_update_compact_hotbar(xr_scene.xr_main_viewport2d_in_3d)
 
 
 func _find_lucid_rays(camera: Camera3D) -> void:
 	lucid_camera = camera
 	lucid_player = null
+	lucid_break_blocks = null
 	lucid_movement_pivot = null
 	lucid_rays.clear()
 	lucid_ray_lengths.clear()
@@ -447,10 +456,15 @@ func _find_lucid_rays(camera: Camera3D) -> void:
 	if parent == null:
 		return
 	lucid_player = parent as CharacterBody3D
+	lucid_break_blocks = lucid_player.get_node_or_null("%BreakBlocks")
 	lucid_movement_pivot = parent.find_child("RotationPivot", true, false) as Node3D
 	for ray_name in ["AimRayCast3D", "InteractRayCast3D", "LookRayCast3D"]:
 		var ray := parent.find_child(ray_name, true, false) as RayCast3D
 		if ray != null:
+			ray.add_exception(lucid_player)
+			var own_interact_area := lucid_player.get_node_or_null("%InteractArea3D") as CollisionObject3D
+			if is_instance_valid(own_interact_area):
+				ray.add_exception(own_interact_area)
 			lucid_rays.append(ray)
 			lucid_ray_lengths.append(ray.target_position.length())
 	print("Lucid Blocks VR gameplay rays found: ", lucid_rays.size())
@@ -546,11 +560,20 @@ func _lucid_check_y_hold() -> void:
 		lucid_y_used_for_toggle = true
 		lucid_ui_hidden = not lucid_ui_hidden
 
+func _lucid_is_game_menu_open() -> bool:
+	if not is_instance_valid(lucid_game_menu):
+		lucid_game_menu = get_tree().root.find_child("GameMenu", true, false) as Control
+	# In the game menu, state 0 is DEFAULT (the gameplay HUD).
+	return is_instance_valid(lucid_game_menu) and lucid_game_menu.is_visible_in_tree() and lucid_game_menu.get("state") != 0
+
 func _lucid_update_ui_visibility() -> void:
+	var hide_panels := lucid_ui_hidden and lucid_playing
 	for panel in [xr_scene.xr_main_viewport2d_in_3d, xr_scene.xr_secondary_viewport2d_in_3d]:
-		if is_instance_valid(panel) and panel.visible == lucid_ui_hidden:
-			panel.visible = not lucid_ui_hidden
-			panel.set_enabled(not lucid_ui_hidden)
+		if is_instance_valid(panel):
+			if panel.visible == hide_panels:
+				panel.visible = not hide_panels
+			if panel.enabled == hide_panels:
+				panel.set_enabled(not hide_panels)
 
 func lucid_head_relative_stick(stick: Vector2) -> Vector2:
 	if not lucid_playing or not is_instance_valid(lucid_movement_pivot) or not is_instance_valid(hmd):
@@ -590,19 +613,90 @@ func _lucid_has_projectile_item() -> bool:
 		script = script.get_base_script()
 	return false
 
+var lucid_eye_height_calibrated := false
+var lucid_targeting_transforms: Dictionary = {}
+
+func _lucid_sync_eye_height() -> void:
+	if not lucid_playing or not is_instance_valid(lucid_player) or xr_scene.use_roomscale or xr_scene.xr_use_vehicle_mode:
+		return
+	var remote := xr_scene.current_camera_remote_transform as RemoteTransform3D
+	if not is_instance_valid(remote):
+		return
+	var world_scale: float = xr_scene.xr_world_scale
+	if not lucid_eye_height_calibrated:
+		# Godot's tracked camera position is already in scaled world units.
+		if xr_scene.user_height <= 0.0:
+			if hmd.position.y < 0.10 * world_scale:
+				return
+			xr_scene.user_height = hmd.position.y / world_scale
+		lucid_eye_height_calibrated = true
+	var height_offset: float = xr_scene.user_height * world_scale
+	var parent_basis := remote.get_parent_node_3d().global_basis
+	var offset := parent_basis.inverse() * (Vector3.DOWN * height_offset)
+	if not remote.position.is_equal_approx(offset):
+		remote.position = offset
+		remote.force_update_transform()
+
+func _lucid_hand_guide_origin(pose: Transform3D) -> Vector3:
+	return pose.origin - pose.basis.z.normalized() * (0.04 * XRServer.world_scale)
+
 func _lucid_update_gameplay_aim() -> void:
 	if not lucid_playing:
+		_lucid_restore_targeting_transforms([])
 		return
+	var head_origin := hmd.global_position
 	var head_direction := -hmd.global_basis.z.normalized()
-	var shooting: bool = _lucid_has_projectile_item() and primary_controller.get_is_active()
+	var shooting: bool = _lucid_has_projectile_item() and is_instance_valid(right_controller) and right_controller.get_is_active()
+	var shot_pose := right_controller.global_transform if shooting else Transform3D.IDENTITY
+	var shot_direction := -shot_pose.basis.z.normalized()
+	var shot_origin := _lucid_hand_guide_origin(shot_pose)
+	var hand_marker := lucid_player.get("hand") as Node3D if shooting else null
+	var held := lucid_player.get("held_item") as Node3D if shooting else null
+	var gun_ray := _lucid_firing_gun_ray(held)
+	var active_nodes: Array = [hand_marker, gun_ray]
+	active_nodes.append_array(lucid_rays)
+	_lucid_restore_targeting_transforms(active_nodes)
+	_lucid_align_targeting_node(hand_marker, shot_origin)
+	if is_instance_valid(gun_ray):
+		_lucid_align_targeting_node(gun_ray, shot_origin)
+		# HeldGun writes a world-space shot vector into this ray's local target.
+		gun_ray.global_basis = Basis.IDENTITY
+
 	for i in lucid_rays.size():
 		var ray := lucid_rays[i]
 		if not is_instance_valid(ray):
 			continue
-		var controller_aim: bool = shooting and ray.name == &"AimRayCast3D"
-		var direction: Vector3 = -primary_controller.global_basis.z.normalized() if controller_aim else head_direction
-		ray.target_position = ray.to_local(ray.global_position + direction * lucid_ray_lengths[i])
+		var origin := head_origin
+		var endpoint := head_origin + head_direction * lucid_ray_lengths[i]
+		if shooting and ray.name == &"AimRayCast3D":
+			origin = shot_origin
+			endpoint = shot_origin + shot_direction * lucid_ray_lengths[i]
+		elif is_instance_valid(gun_ray) and ray.name == &"InteractRayCast3D":
+			# The gun reads this start position. Keep the interaction endpoint on gaze.
+			origin = shot_origin
+		_lucid_align_targeting_node(ray, origin)
+		ray.target_position = ray.to_local(endpoint)
 		ray.force_raycast_update()
+
+func _lucid_firing_gun_ray(held: Node3D) -> RayCast3D:
+	if not is_instance_valid(held) or not Input.is_action_pressed(&"interact") or not held.has_method("fire") or not held.has_method("shoot"):
+		return null
+	return held.get_node_or_null("%RayCast3D") as RayCast3D
+
+func _lucid_align_targeting_node(node: Node3D, origin: Vector3) -> void:
+	if not is_instance_valid(node):
+		return
+	if not lucid_targeting_transforms.has(node):
+		lucid_targeting_transforms[node] = node.transform
+	node.global_position = origin
+
+func _lucid_restore_targeting_transforms(active: Array) -> void:
+	for node in lucid_targeting_transforms.keys():
+		if is_instance_valid(node) and node in active:
+			continue
+		if is_instance_valid(node):
+			node.transform = lucid_targeting_transforms[node]
+		lucid_targeting_transforms.erase(node)
 
 func _lucid_update_aiming_line() -> void:
 	if not lucid_playing or not is_instance_valid(right_controller) or not right_controller.get_is_active():
@@ -629,7 +723,7 @@ func _lucid_place_hand_line(hand_pose: Transform3D) -> void:
 		add_child(lucid_aiming_line)
 	var world_scale := XRServer.world_scale
 	var direction := -hand_pose.basis.z.normalized()
-	var start := hand_pose.origin + direction * 0.04 * world_scale
+	var start := _lucid_hand_guide_origin(hand_pose)
 	var length := 3.048 * world_scale
 	var mesh := lucid_aiming_line.mesh as CylinderMesh
 	lucid_aiming_line.global_transform = Transform3D(
@@ -766,7 +860,10 @@ func lucid_route_right_trigger(value: float) -> bool:
 	if not lucid_playing:
 		return false
 	var threshold := 0.38 if lucid_routed_actions.has(&"trigger") else 0.5
-	var action := &"interact" if _lucid_has_projectile_item() else &"attack"
+	var action := &"attack"
+	if is_instance_valid(lucid_player) and not _lucid_has_projectile_item():
+		if lucid_player.get("can_interact_with_block") == true or lucid_player.get("can_interact_using_item") == true:
+			action = &"interact"
 	_lucid_set_routed_action(&"trigger", value >= threshold, action)
 	return true
 
@@ -774,10 +871,7 @@ func lucid_route_right_grip(pressed: bool) -> bool:
 	if not lucid_playing:
 		_lucid_set_routed_action(&"grip", false, &"")
 		return false
-	var action := &"attack"
-	if is_instance_valid(lucid_player) and not _lucid_has_projectile_item():
-		if lucid_player.get("can_interact_with_block") == true or lucid_player.get("can_interact_using_item") == true:
-			action = &"interact"
+	var action := &"interact" if _lucid_has_projectile_item() else &"attack"
 	_lucid_set_routed_action(&"grip", pressed, action)
 	return true
 
@@ -806,8 +900,7 @@ func _lucid_update_background_sky() -> void:
 	if world == null or world.environment == null:
 		return
 	var environment := world.environment
-	environment.fog_enabled = false
-	environment.volumetric_fog_enabled = false
+	_lucid_apply_volumetric_fog(environment)
 	# Preserve native skies supplied by the game.
 	if environment.background_mode == Environment.BG_SKY and environment.sky != null and environment.sky != lucid_background_sky:
 		return
@@ -895,3 +988,160 @@ func _lucid_check_b_hold() -> void:
 	release.keycode = KEY_ESCAPE
 	release.physical_keycode = KEY_ESCAPE
 	Input.parse_input_event(release)
+
+var lucid_held_prop_anchor: Node3D
+var lucid_held_prop: MeshInstance3D
+var lucid_held_prop_material: StandardMaterial3D
+var lucid_held_prop_source: Node3D
+var lucid_held_prop_item: Resource
+var lucid_grasping_hand: Node3D
+var lucid_hidden_item_meshes: Dictionary = {}
+
+func _lucid_update_held_prop() -> void:
+	if not lucid_playing or not is_instance_valid(lucid_player) or not is_instance_valid(right_controller) or not right_controller.get_is_active():
+		_lucid_clear_held_prop()
+		return
+	var held := lucid_player.get("held_item") as Node3D
+	var item := held.get("item") as Resource if is_instance_valid(held) else null
+	if item == null:
+		_lucid_clear_held_prop()
+		return
+	if not is_instance_valid(lucid_held_prop) or lucid_held_prop_source != held or lucid_held_prop_item != item:
+		_lucid_clear_held_prop()
+		if not _lucid_set_held_prop(held, item):
+			return
+		lucid_held_prop_source = held
+		lucid_held_prop_item = item
+	var scale_factor := XRServer.world_scale
+	lucid_held_prop_anchor.position = Vector3(0.01, -0.05, 0.01) * scale_factor
+	lucid_held_prop_anchor.scale = Vector3.ONE * scale_factor
+	lucid_held_prop_anchor.show()
+	if is_instance_valid(xr_scene.xr_right_hand):
+		lucid_grasping_hand = xr_scene.xr_right_hand
+		var grip := clampf(right_controller.get_float("grip"), 0.0, 1.0)
+		lucid_grasping_hand.force_grip_trigger(lerpf(0.30, 1.0, grip))
+
+func _lucid_set_held_prop(held: Node3D, item: Resource) -> bool:
+	var native_cube := held.find_child("Cube", true, false) as MeshInstance3D
+	var native_texture_mesh := held.find_child("TextureMesh", true, false) as MeshInstance3D
+	var use_cube := is_instance_valid(native_cube) and native_cube.visible and native_cube.mesh != null
+	var mesh := native_cube.mesh if use_cube else item.get("mesh") as Mesh
+	var icon := item.get("icon") as Texture2D
+	if not use_cube and icon == null:
+		return false
+	if mesh == null:
+		var quad := QuadMesh.new()
+		var size := Vector2(icon.get_size())
+		if size.x < 1.0 or size.y < 1.0:
+			return false
+		quad.size = size / maxf(size.x, size.y)
+		mesh = quad
+	var bounds := mesh.get_aabb()
+	var largest_axis := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+	if largest_axis <= 0.0001:
+		return false
+
+	if not is_instance_valid(lucid_held_prop_anchor):
+		lucid_held_prop_anchor = Node3D.new()
+		lucid_held_prop_anchor.name = "LucidRightHeldItem"
+		right_controller.add_child(lucid_held_prop_anchor)
+		lucid_held_prop = MeshInstance3D.new()
+		lucid_held_prop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lucid_held_prop_anchor.add_child(lucid_held_prop)
+		lucid_held_prop_material = StandardMaterial3D.new()
+		lucid_held_prop_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		lucid_held_prop_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		lucid_held_prop_material.alpha_scissor_threshold = 0.5
+		lucid_held_prop_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	lucid_held_prop.mesh = mesh
+	var block_material := native_cube.get_active_material(0) if use_cube else null
+	if block_material != null:
+		lucid_held_prop.material_override = block_material
+		var block_index: Variant = native_cube.get_instance_shader_parameter(&"index")
+		if block_index != null:
+			lucid_held_prop.set_instance_shader_parameter(&"index", block_index)
+	else:
+		lucid_held_prop_material.albedo_texture = icon
+		lucid_held_prop.material_override = lucid_held_prop_material
+
+	var item_size := 0.16 if use_cube else 0.24
+	var yaw := deg_to_rad(25.0 if use_cube else 65.0)
+	var basis := Basis(Vector3.UP, yaw).scaled(Vector3.ONE * (item_size / largest_axis))
+	lucid_held_prop.transform = Transform3D(basis, -(basis * bounds.get_center()))
+	for source in [native_cube, native_texture_mesh]:
+		if is_instance_valid(source):
+			lucid_hidden_item_meshes[source] = source.layers
+			source.layers = 0
+	return true
+
+func _lucid_clear_held_prop() -> void:
+	if is_instance_valid(lucid_grasping_hand):
+		lucid_grasping_hand.force_grip_trigger()
+		lucid_grasping_hand = null
+	if is_instance_valid(lucid_held_prop_anchor) and lucid_held_prop_anchor.visible:
+		lucid_held_prop_anchor.hide()
+	for source in lucid_hidden_item_meshes:
+		if is_instance_valid(source):
+			source.layers = lucid_hidden_item_meshes[source]
+	lucid_hidden_item_meshes.clear()
+	lucid_held_prop_source = null
+	lucid_held_prop_item = null
+
+const LUCID_VOLUMETRIC_FOG_MULTIPLIER := 0.5
+var lucid_fog_environment: Environment
+var lucid_unscaled_fog_density := 0.0
+var lucid_native_volumetric_fog_enabled := false
+
+func _lucid_apply_volumetric_fog(environment: Environment) -> void:
+	if environment == lucid_fog_environment:
+		return
+	lucid_fog_environment = environment
+	lucid_unscaled_fog_density = environment.volumetric_fog_density
+	lucid_native_volumetric_fog_enabled = environment.volumetric_fog_enabled
+	environment.volumetric_fog_enabled = true
+	environment.volumetric_fog_density = lucid_unscaled_fog_density * LUCID_VOLUMETRIC_FOG_MULTIPLIER
+
+func _lucid_restore_volumetric_fog() -> void:
+	if lucid_fog_environment == null:
+		return
+	# The game animates its previous density. Feed that animation the full value.
+	if is_equal_approx(lucid_fog_environment.volumetric_fog_density, lucid_unscaled_fog_density * LUCID_VOLUMETRIC_FOG_MULTIPLIER):
+		lucid_fog_environment.volumetric_fog_density = lucid_unscaled_fog_density
+	lucid_fog_environment.volumetric_fog_enabled = lucid_native_volumetric_fog_enabled
+	lucid_fog_environment = null
+
+func _exit_tree() -> void:
+	_lucid_restore_volumetric_fog()
+
+const LUCID_MINING_PULSE_INTERVAL_MS := 120
+var lucid_break_blocks: Node
+var lucid_next_mining_pulse_ms := 0
+var lucid_attack_was_pressed := false
+var lucid_fire_was_pressed := false
+
+func _lucid_update_combat_haptics() -> void:
+	if not lucid_playing or not is_instance_valid(right_controller) or not right_controller.get_is_active():
+		lucid_next_mining_pulse_ms = 0
+		lucid_attack_was_pressed = false
+		lucid_fire_was_pressed = false
+		return
+	var mining: bool = is_instance_valid(lucid_break_blocks) and lucid_break_blocks.get("breaking") == true
+	var attacking := Input.is_action_pressed(&"attack")
+	var firing := Input.is_action_pressed(&"interact") and _lucid_has_projectile_item()
+	var pulse := _lucid_sample_combat_pulse(Time.get_ticks_msec(), mining, attacking, firing)
+	if pulse.x > 0.0:
+		right_controller.trigger_haptic_pulse(&"haptic", 0.0, pulse.x, pulse.y, 0.0)
+
+func _lucid_sample_combat_pulse(now: int, mining: bool, attacking: bool, firing: bool) -> Vector2:
+	var attack_started := attacking and not lucid_attack_was_pressed
+	var fire_started := firing and not lucid_fire_was_pressed
+	lucid_attack_was_pressed = attacking
+	lucid_fire_was_pressed = firing
+	if mining and now >= lucid_next_mining_pulse_ms:
+		lucid_next_mining_pulse_ms = now + LUCID_MINING_PULSE_INTERVAL_MS
+		return Vector2(0.28, 0.035)
+	if attack_started or fire_started:
+		lucid_next_mining_pulse_ms = now + LUCID_MINING_PULSE_INTERVAL_MS
+		return Vector2(0.48, 0.06)
+	return Vector2.ZERO

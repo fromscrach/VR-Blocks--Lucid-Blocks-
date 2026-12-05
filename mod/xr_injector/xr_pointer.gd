@@ -186,6 +186,10 @@ func _process(_delta):
 		_world_scale = new_world_scale
 		_update_y_offset()
 
+	# Refresh the menu ray even while the game's pause menu pauses physics.
+	if enabled:
+		$RayCast.force_raycast_update()
+
 	# Find the new pointer target
 	var new_target : Node3D
 	var new_at : Vector3

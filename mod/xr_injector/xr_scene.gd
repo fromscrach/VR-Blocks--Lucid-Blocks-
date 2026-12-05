@@ -2198,6 +2198,8 @@ var lucid_grip_pressed := {}
 func _lucid_handle_grip(controller: XRController3D, value: float, button_index: int) -> void:
 	var was_pressed: bool = lucid_grip_pressed.get(controller.get_instance_id(), false)
 	var threshold := LUCID_GRIP_RELEASE if was_pressed else LUCID_GRIP_PRESS
+	if controller == xr_right_controller:
+		threshold = 0.42 if was_pressed else 0.58
 	var pressed := value >= threshold and not ugvr_menu_showing
 	if pressed == was_pressed:
 		return

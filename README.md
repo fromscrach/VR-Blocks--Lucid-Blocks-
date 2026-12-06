@@ -47,6 +47,22 @@ The repository includes the modified UGVR injector, its profile, and Godot's imp
 
 If the game opens in flatscreen, check that `override.cfg` is next to the executable and that VDXR is active, then close and relaunch the game. If the menu or hands fail to load, check that `.godot/imported` copied with the mod.
 
+## PCK install
+
+The PCK distribution uses the game's built-in `mods` loader. Extract the whole packed distribution beside `lucid-blocks.exe`. It contains `mods/lucid-blocks-vr.pck`, `override.cfg`, `XRConfigs/`, and `xr_injector/openxr_action_map.tres`. The override enables OpenXR during startup, and the action map is available before the game mounts mod packs. The profiles remain loose so UGVR can save changes.
+
+When switching from the loose install, back up its `xr_injector` folder and replace it with the folder from the packed distribution. For a clean loose install, leave `mods/lucid-blocks-vr.pck` out of the game directory. The two distributions use the same in-game resource paths.
+
+To build the packed distribution from this repository, run the following from the repository root with a Godot 4.6 editor executable available as `godot`. Set the output directory to a separate folder for the packed install.
+
+```powershell
+godot --headless --path tools/pck-builder --script res://build.gd -- "$PWD/mod" "$PWD/dist"
+```
+
+## Game source reference
+
+The developer's guide documents the player and item architecture this mod uses. The public C++ extension is a useful reference for terrain and block APIs. The VR mod uses the copy shipped with the game. [Lucid Blocks modding guide](https://github.com/kiwijuice56/lucid-blocks-gdblocks#mod-outline)
+
 ## Quest Touch controls
 
 | Control | Action |
@@ -63,7 +79,7 @@ If the game opens in flatscreen, check that `override.cfg` is next to the execut
 | Squeeze left grip + click left stick | Pause |
 | Squeeze left grip + move left stick | D-pad |
 
-The selected hotbar item follows your right controller during play. Blocks and items with meshes use their in-game models, and other items use their inventory icons. Both hand models are hidden while the item is visible and return when you select an empty slot.
+The game’s original animated hand follows your right controller. It mirrors the active idle, attack, and interact sprites, including the selected item when the sprite contains it. If a sprite is unavailable, the mod uses the held item's in-game mesh or inventory icon.
 
 The right controller projects a fixed 10-foot guide during play. Block placement and melee use its direction, and projectile weapons launch along it subject to weapon spread and projectile physics. Mining and other interactions use the headset's eye position. The right controller pulses once when an attack starts and lightly repeats while a block is being mined.
 

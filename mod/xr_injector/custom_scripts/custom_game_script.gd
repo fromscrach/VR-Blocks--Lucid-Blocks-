@@ -433,20 +433,21 @@ func _update_lucid_blocks_vr() -> void:
 			xr_scene.xr_pointer.set_enabled(true)
 		lucid_pointer_suspended = false
 
-	if is_instance_valid(active_flat_screen_camera3D) and (not is_instance_valid(lucid_camera) or lucid_camera != active_flat_screen_camera3D):
-		_find_lucid_rays(active_flat_screen_camera3D)
+	var referenced_player := _lucid_game_reference(&"player") as CharacterBody3D
+	if is_instance_valid(active_flat_screen_camera3D) and (lucid_camera != active_flat_screen_camera3D or (is_instance_valid(referenced_player) and referenced_player != lucid_player)):
+		_find_lucid_rays(active_flat_screen_camera3D, referenced_player)
 	_lucid_sync_eye_height()
 	_lucid_update_gameplay_aim()
 	_lucid_update_combat_haptics()
 	_lucid_update_aiming_line()
-	_lucid_update_held_prop()
-	_lucid_update_hand_visibility()
+	_lucid_update_vr_item_display.call_deferred()
 	_lucid_update_compact_hotbar(xr_scene.xr_main_viewport2d_in_3d)
 
 
-func _find_lucid_rays(camera: Camera3D) -> void:
+func _find_lucid_rays(camera: Camera3D, referenced_player: CharacterBody3D = null) -> void:
 	lucid_camera = camera
 	lucid_player = null
+	lucid_native_hand = null
 	lucid_break_blocks = null
 	lucid_movement_pivot = null
 	lucid_rays.clear()
@@ -454,13 +455,13 @@ func _find_lucid_rays(camera: Camera3D) -> void:
 	var parent := camera.get_parent()
 	while parent != null and not parent is CharacterBody3D:
 		parent = parent.get_parent()
-	if parent == null:
+	lucid_player = referenced_player if is_instance_valid(referenced_player) else parent as CharacterBody3D
+	if not is_instance_valid(lucid_player):
 		return
-	lucid_player = parent as CharacterBody3D
 	lucid_break_blocks = lucid_player.get_node_or_null("%BreakBlocks")
-	lucid_movement_pivot = parent.find_child("RotationPivot", true, false) as Node3D
+	lucid_movement_pivot = lucid_player.find_child("RotationPivot", true, false) as Node3D
 	for ray_name in ["AimRayCast3D", "InteractRayCast3D", "LookRayCast3D"]:
-		var ray := parent.find_child(ray_name, true, false) as RayCast3D
+		var ray := lucid_player.find_child(ray_name, true, false) as RayCast3D
 		if ray != null:
 			ray.add_exception(lucid_player)
 			var own_interact_area := lucid_player.get_node_or_null("%InteractArea3D") as CollisionObject3D
@@ -564,7 +565,9 @@ func _lucid_check_y_hold() -> void:
 
 func _lucid_is_game_menu_open() -> bool:
 	if not is_instance_valid(lucid_game_menu):
-		lucid_game_menu = get_tree().root.find_child("GameMenu", true, false) as Control
+		lucid_game_menu = _lucid_game_reference(&"game_menu") as Control
+		if not is_instance_valid(lucid_game_menu):
+			lucid_game_menu = get_tree().root.find_child("GameMenu", true, false) as Control
 	# In the game menu, state 0 is DEFAULT (the gameplay HUD).
 	return is_instance_valid(lucid_game_menu) and lucid_game_menu.is_visible_in_tree() and lucid_game_menu.get("state") != 0
 
@@ -921,6 +924,7 @@ func _lucid_update_background_sky() -> void:
 	if lucid_background_sky == null:
 		lucid_sky_material = ShaderMaterial.new()
 		var shader := Shader.new()
+		# Use direction only. The game documents inverted CAMERA_POSITION_WORLD in its double-precision build.
 		shader.code = """
 shader_type sky;
 uniform vec4 top_color : source_color = vec4(0.08, 0.36, 0.60, 1.0);
@@ -1011,7 +1015,7 @@ func _lucid_update_held_prop() -> void:
 		_lucid_clear_held_prop()
 		return
 	var held := lucid_player.get("held_item") as Node3D
-	var item := held.get("item") as Resource if is_instance_valid(held) else null
+	var item := _lucid_resolve_held_resource(held)
 	if item == null:
 		_lucid_clear_held_prop()
 		return
@@ -1205,7 +1209,64 @@ func _lucid_set_inventory_cursor_item(item: Control) -> void:
 
 func _lucid_update_hand_visibility() -> void:
 	var item_visible := is_instance_valid(lucid_held_prop_anchor) and lucid_held_prop_anchor.visible
-	var show_hands: bool = xr_scene.show_xr_hands and not item_visible
-	for hand in [xr_scene.xr_left_hand, xr_scene.xr_right_hand]:
-		if is_instance_valid(hand) and hand.visible != show_hands:
-			hand.visible = show_hands
+	var holding_item := is_instance_valid(lucid_player) and is_instance_valid(lucid_player.get("held_item"))
+	var show_hands: bool = xr_scene.show_xr_hands and not item_visible and not (lucid_hand_sprite_visible and holding_item)
+	if is_instance_valid(xr_scene.xr_left_hand):
+		xr_scene.xr_left_hand.visible = show_hands
+	if is_instance_valid(xr_scene.xr_right_hand):
+		xr_scene.xr_right_hand.visible = show_hands and not lucid_hand_sprite_visible
+
+var lucid_game_refs: Node
+var lucid_native_hand: Node2D
+var lucid_hand_sprite: Node3D
+var lucid_hand_sprite_visible := false
+
+func _lucid_game_reference(property: StringName) -> Variant:
+	if not is_instance_valid(lucid_game_refs):
+		lucid_game_refs = get_node_or_null("/root/Ref")
+	return lucid_game_refs.get(property) if is_instance_valid(lucid_game_refs) else null
+
+func _lucid_resolve_held_resource(held: Node3D) -> Resource:
+	if not is_instance_valid(held):
+		return null
+	var item := held.get("item") as Resource
+	if item != null:
+		return item
+	var state: Object = held.get("item_state")
+	if not is_instance_valid(state):
+		return null
+	var item_map := get_node_or_null("/root/ItemMap")
+	if not is_instance_valid(item_map):
+		return null
+	return item_map.call("map", state.get("id")) as Resource
+
+func _lucid_update_vr_item_display() -> void:
+	lucid_hand_sprite_visible = _lucid_update_native_hand_sprite()
+	if lucid_hand_sprite_visible:
+		_lucid_clear_held_prop()
+	else:
+		_lucid_update_held_prop()
+	_lucid_update_hand_visibility()
+
+func _lucid_update_native_hand_sprite() -> bool:
+	if not lucid_playing or not is_instance_valid(lucid_player) or not is_instance_valid(right_controller) or not right_controller.get_is_active():
+		if is_instance_valid(lucid_hand_sprite):
+			lucid_hand_sprite.hide_hand()
+		return false
+	if not is_instance_valid(lucid_native_hand):
+		lucid_native_hand = lucid_player.get_node_or_null("%PlayerHand") as Node2D
+		if not is_instance_valid(lucid_native_hand):
+			lucid_native_hand = lucid_player.find_child("PlayerHand", true, false) as Node2D
+	if not is_instance_valid(lucid_native_hand):
+		if is_instance_valid(lucid_hand_sprite):
+			lucid_hand_sprite.hide_hand()
+		return false
+	var variant := lucid_native_hand.get("current_hand") as Node2D
+	if not is_instance_valid(lucid_hand_sprite):
+		var script := load("res://xr_injector/custom_scripts/lucid_hand_sprite.gd") as Script
+		if script == null:
+			return false
+		lucid_hand_sprite = script.new()
+		lucid_hand_sprite.name = "LucidAnimatedHand"
+		right_controller.add_child(lucid_hand_sprite)
+	return lucid_hand_sprite.update_hand(lucid_native_hand, variant)

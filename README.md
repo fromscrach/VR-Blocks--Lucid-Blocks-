@@ -28,32 +28,30 @@ The repository includes the modified UGVR injector, its profile, and Godot's imp
 - The recorded `lucid-blocks.exe` SHA-256 is `cb6ea42754ba9075f4fc2141aec39a13159da7ddf835f13334d367e9fbc4a558`. From the game folder, use `Get-FileHash .\lucid-blocks.exe -Algorithm SHA256` in PowerShell to compare the executable.
 - After a game update, check that the title menu and crafting drag work, that movement follows the headset, and that projectiles, melee, and block placement follow the right-hand guide. The mod hooks into the game's player, inventory, and environment nodes, so a game update can change those behaviors even if VR still starts.
 
-## Install
+## Install the prebuilt PCK
 
-1. Close Lucid Blocks. In Steam, right-click the game and choose **Manage → Browse local files**.
-2. If you already have UGVR installed, back up your current `override.cfg`, `xr_injector`, and `XRConfigs` before replacing files.
-3. Download or clone this repository. Copy **the contents of `mod`** into the folder that contains `lucid-blocks.exe`. Include the `.godot` folder, which contains the mod's imported assets. Check the resulting folder layout against the example below.
+1. Download or clone this repository. Close Lucid Blocks, then in Steam right-click the game and choose **Manage → Browse local files**.
+2. If switching from a loose VR install, back up its `override.cfg`, `XRConfigs`, `xr_injector`, and mod-owned files under `.godot/imported`. Move those loose mod files out of the game directory. Keep any pre-existing game files.
+3. Copy the following files from the repository into the folder that contains `lucid-blocks.exe`. Create the `mods` and `xr_injector` folders if needed.
 
-   ```text
-   lucid-blocks.exe
-   override.cfg
-   xr_injector/
-   XRConfigs/
-   .godot/imported/
-   ```
+   | From this repository | Destination in the Steam game folder |
+   | --- | --- |
+   | [`lucid-blocks-vr.pck`](lucid-blocks-vr.pck) | `mods/lucid-blocks-vr.pck` |
+   | [`packed-install/override.cfg`](packed-install/override.cfg) | `override.cfg` |
+   | [`mod/XRConfigs/`](mod/XRConfigs/) | `XRConfigs/` |
+   | [`mod/xr_injector/openxr_action_map.tres`](mod/xr_injector/openxr_action_map.tres) | `xr_injector/openxr_action_map.tres` |
 
-4. For Quest via Virtual Desktop, connect to your PC in the headset and select **VDXR** as the OpenXR runtime in Virtual Desktop Streamer.
-5. With the headset connected and awake, launch Lucid Blocks from Steam.
+4. For Quest via Virtual Desktop, select **VDXR** in Virtual Desktop Streamer. Connect the headset, keep it awake, and launch Lucid Blocks from Steam.
 
-If the game opens in flatscreen, check that `override.cfg` is next to the executable and that VDXR is active, then close and relaunch the game. If the menu or hands fail to load, check that `.godot/imported` copied with the mod.
+The game loads the PCK from `mods`. The loose override and action map enable OpenXR during startup. The controller profiles stay loose so UGVR can save settings. If the game opens in flatscreen, verify the override is beside the executable and that VDXR is active, then relaunch.
 
-## PCK install
+## Loose-file install
 
-The PCK distribution uses the game's built-in `mods` loader. Extract the whole packed distribution beside `lucid-blocks.exe`. It contains `mods/lucid-blocks-vr.pck`, `override.cfg`, `XRConfigs/`, and `xr_injector/openxr_action_map.tres`. The override enables OpenXR during startup, and the action map is available before the game mounts mod packs. The profiles remain loose so UGVR can save changes.
+For a loose-file installation, copy the contents of `mod/` beside `lucid-blocks.exe`, including the hidden `.godot/imported/` folder. Back up any pre-existing files before replacing them. Remove an existing `mods/lucid-blocks-vr.pck` before launching the loose version, since both builds provide the same game resources. Launch through Steam with VDXR active for Quest via Virtual Desktop.
 
-When switching from the loose install, back up its `xr_injector` folder and replace it with the folder from the packed distribution. For a clean loose install, leave `mods/lucid-blocks-vr.pck` out of the game directory. The two distributions use the same in-game resource paths.
+## Rebuild the PCK
 
-To build the packed distribution from this repository, run the following from the repository root with a Godot 4.6 editor executable available as `godot`. Set the output directory to a separate folder for the packed install.
+Run the following from the repository root with a Godot 4.6 editor executable available as `godot`. The output contains the PCK and its startup files.
 
 ```powershell
 godot --headless --path tools/pck-builder --script res://build.gd -- "$PWD/mod" "$PWD/dist"
@@ -79,9 +77,9 @@ The developer's guide documents the player and item architecture this mod uses. 
 | Squeeze left grip + click left stick | Pause |
 | Squeeze left grip + move left stick | D-pad |
 
-The game’s original animated hand follows your right controller. It mirrors the active idle, attack, and interact sprites, including the selected item when the sprite contains it. If a sprite is unavailable, the mod uses the held item's in-game mesh or inventory icon.
+The game’s animated 2D hand and held-item sprites follow the right controller. The left controller displays a mirrored copy while tracked. The mod draws frames from the game’s sprite textures directly in 3D, so some native 2D shader effects may look different. If an animated sprite is unavailable, held items use the game’s item mesh or inventory icon, and empty hands use the VR hand models.
 
-The right controller projects a fixed 10-foot guide during play. Block placement and melee use its direction, and projectile weapons launch along it subject to weapon spread and projectile physics. Mining and other interactions use the headset's eye position. The right controller pulses once when an attack starts and lightly repeats while a block is being mined.
+The right controller projects a fixed 10-foot guide during play. Block placement, melee, and mining use its direction, and projectile weapons launch along it subject to weapon spread and projectile physics. Other interactions use the headset's eye position. The right controller pulses once when an attack starts and lightly repeats while a block is being mined.
 
 In the crafting menu, hold the trigger over an item, move the pointer to a valid slot, and release to drop it. A short click also works for the game's usual pick-up and click-to-place behavior.
 
@@ -91,7 +89,7 @@ The sky uses the native background renderer. Regular distance fog follows the ga
 
 ## Flatscreen and removal
 
-Close the game and rename `override.cfg` to `override.cfg.disabled` to switch to flatscreen. Rename it back to re-enable VR. To remove the mod, remove the files you copied from `mod` and restore any pre-existing files from your backup. Keep other files in the game folder, including any pre-existing contents of `.godot`.
+Close the game and rename `override.cfg` to `override.cfg.disabled` to switch to flatscreen. Rename it back to re-enable VR. To uninstall a PCK install, remove the PCK and the startup files listed in the table. To uninstall a loose install, remove the files copied from `mod/`. Restore any pre-existing files from your backup. Keep other files in the game folder, including any pre-existing contents of `.godot`.
 
 ## Credits
 

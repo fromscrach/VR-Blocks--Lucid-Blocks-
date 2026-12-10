@@ -98,9 +98,6 @@ var last_collided_at : Vector3 = Vector3.ZERO
 # World scale
 var _world_scale : float = 1.0
 
-# Left controller node
-var _controller_left_node : XRController3D
-
 # Right controller node
 var _controller_right_node : XRController3D
 
@@ -140,18 +137,12 @@ func _ready():
 		_controller.button_pressed.connect(_on_button_pressed.bind(_controller))
 		_controller.button_released.connect(_on_button_released.bind(_controller))
 	else:
-		# Get the left and right controllers
-		_controller_left_node = XRHelpers.get_left_controller(self)
+		# Use the right controller for the menu pointer.
 		_controller_right_node = XRHelpers.get_right_controller(self)
 
 		# Start out right hand controller
 		_active_controller = _controller_right_node
 
-		# Get button press feedback from both left and right controllers
-		_controller_left_node.button_pressed.connect(
-				_on_button_pressed.bind(_controller_left_node))
-		_controller_left_node.button_released.connect(
-				_on_button_released.bind(_controller_left_node))
 		_controller_right_node.button_pressed.connect(
 				_on_button_pressed.bind(_controller_right_node))
 		_controller_right_node.button_released.connect(
@@ -186,15 +177,16 @@ func _process(_delta):
 		_world_scale = new_world_scale
 		_update_y_offset()
 
+	var can_point := enabled and is_instance_valid(_active_controller) and _active_controller.get_has_tracking_data()
 	# Refresh the menu ray even while the game's pause menu pauses physics.
-	if enabled:
+	if can_point:
 		$RayCast.force_raycast_update()
 
 	# Find the new pointer target
 	var new_target : Node3D
 	var new_at : Vector3
 	var suppress_area := $SuppressArea
-	if (enabled and
+	if (can_point and
 		not $SuppressArea.has_overlapping_bodies() and
 		not $SuppressArea.has_overlapping_areas() and
 		$RayCast.is_colliding()):
@@ -438,16 +430,13 @@ func _button_released(button_name : String) -> void:
 
 # Button pressed handler
 func _on_button_pressed(p_button : String, controller : XRController3D) -> void:
-	if (p_button == active_button_action or p_button == secondary_button_action) and enabled:
-		if controller == _active_controller:
-			_button_pressed(p_button)
-		else:
-			_active_controller = controller
+	if enabled and controller == _active_controller and controller.get_has_tracking_data() and (p_button == active_button_action or p_button == secondary_button_action):
+		_button_pressed(p_button)
 
 
 # Button released handler
-func _on_button_released(p_button : String, _controller : XRController3D) -> void:
-	if (p_button == active_button_action or p_button == secondary_button_action) and target:
+func _on_button_released(p_button : String, controller : XRController3D) -> void:
+	if controller == _active_controller and target and (p_button == active_button_action or p_button == secondary_button_action):
 		_button_released(p_button)
 
 

@@ -79,13 +79,17 @@ The developer's guide documents the player and item architecture this mod uses. 
 
 The game’s animated 2D hand and held-item sprites follow the right controller. The left controller displays a mirrored copy while tracked. The mod draws frames from the game’s sprite textures directly in 3D, so some native 2D shader effects may look different. If an animated sprite is unavailable, held items use the game’s item mesh or inventory icon, and empty hands use the VR hand models.
 
-The right controller projects a fixed 10-foot guide during play. Block placement, melee, and mining use its direction, and projectile weapons launch along it subject to weapon spread and projectile physics. Other interactions use the headset's eye position. The right controller pulses once when an attack starts and lightly repeats while a block is being mined.
+The right controller projects a 10-foot guide during play. With Mudra equipped, the guide extends to the first hookable hit or the hook’s full reach. Attacks, mining, block placement, target selection, and interactions all use the right controller. Projectile weapons launch along the guide subject to weapon spread and physics. Menu selection also uses the right controller. Ray targeting pauses when right-hand tracking is lost. The right controller pulses once when an attack starts and lightly repeats while a block is being mined.
 
 In the crafting menu, hold the trigger over an item, move the pointer to a valid slot, and release to drop it. A short click also works for the game's usual pick-up and click-to-place behavior.
 
 Eye height calibrates to the original game camera when you first enter gameplay. Look from your normal playing position as the world loads. Physical crouching still lowers your view after calibration.
 
 The sky uses the native background renderer. Regular distance fog follows the game's settings, and VR volumetric fog runs at half the density the game calculates for the current biome.
+
+The VR build corrects the per-eye rendering of ray-marched fractals used by Diffuse blocks, some flowers, and creatures.
+
+The Hope Cube uses the game’s original selected image, zoom curve, and fade. In VR, it appears as a wall that fills the view and moves toward the headset.
 
 ## Flatscreen and removal
 

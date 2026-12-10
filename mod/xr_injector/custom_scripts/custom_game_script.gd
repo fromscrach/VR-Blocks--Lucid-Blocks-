@@ -404,6 +404,10 @@ func _update_lucid_blocks_vr() -> void:
 
 	if not lucid_sky_hook_connected:
 		lucid_sky_hook_connected = true
+		_lucid_patch_fractal_stereo()
+		var hope_effect := preload("res://xr_injector/custom_scripts/lucid_hope_cube.gd").new()
+		hope_effect.viewer = hmd
+		add_child(hope_effect)
 		get_tree().node_added.connect(_queue_lucid_sky_check)
 		for mesh in get_tree().root.find_children("*", "MeshInstance3D", true, false):
 			_hide_lucid_sky_quad(mesh)
@@ -415,7 +419,7 @@ func _update_lucid_blocks_vr() -> void:
 	var game_menu_open := _lucid_is_game_menu_open()
 	playing = playing and not game_menu_open and not get_tree().paused
 	lucid_playing = playing and not xr_scene.ugvr_menu_showing
-	if not lucid_playing:
+	if not lucid_playing or not _lucid_right_hand_tracked():
 		_lucid_set_routed_action(&"trigger", false, &"")
 		_lucid_set_routed_action(&"grip", false, &"")
 	_lucid_update_background_sky.call_deferred()
@@ -601,8 +605,12 @@ var lucid_heart_control: Control
 var lucid_hotbar_quad: MeshInstance3D
 var lucid_hotbar_material: ShaderMaterial
 var lucid_aiming_line: MeshInstance3D
+var lucid_mudra_ray: RayCast3D
+var lucid_mudra_player: CharacterBody3D
 
-const LUCID_BLOCK_PLACEMENT_SCRIPTS = ["held_block"]
+const LUCID_MUDRA_SCENE := "res://main/items/held_item/held_rope/held_forever_rope.tscn"
+# The native hook SnapChecker queries terrain and hookable entities.
+const LUCID_HOOK_MASK := 4097
 
 func _lucid_has_projectile_item() -> bool:
 	return _lucid_held_item_uses_script(LUCID_PROJECTILE_SCRIPTS)
@@ -622,6 +630,7 @@ func _lucid_held_item_uses_script(script_names: Array) -> bool:
 
 var lucid_eye_height_calibrated := false
 var lucid_targeting_transforms: Dictionary = {}
+var lucid_suppressed_ray_masks: Dictionary = {}
 
 func _lucid_sync_eye_height() -> void:
 	if not lucid_playing or not is_instance_valid(lucid_player) or xr_scene.use_roomscale or xr_scene.xr_use_vehicle_mode:
@@ -647,17 +656,30 @@ func _lucid_sync_eye_height() -> void:
 func _lucid_hand_guide_origin(pose: Transform3D) -> Vector3:
 	return pose.origin - pose.basis.z.normalized() * (0.04 * XRServer.world_scale)
 
+func _lucid_right_hand_tracked() -> bool:
+	return is_instance_valid(right_controller) and right_controller.get_has_tracking_data()
+
 func _lucid_update_gameplay_aim() -> void:
-	if not lucid_playing or not is_instance_valid(lucid_player):
+	var tracked := _lucid_right_hand_tracked()
+	for ray in lucid_suppressed_ray_masks.keys():
+		if is_instance_valid(ray) and not tracked and ray in lucid_rays:
+			continue
+		if is_instance_valid(ray):
+			ray.collision_mask = lucid_suppressed_ray_masks[ray]
+		lucid_suppressed_ray_masks.erase(ray)
+	if not is_instance_valid(lucid_player) or not tracked:
 		_lucid_restore_targeting_transforms([])
+		for ray in lucid_rays:
+			if is_instance_valid(ray) and not lucid_suppressed_ray_masks.has(ray):
+				# An explicit game raycast update can still query a disabled RayCast3D.
+				lucid_suppressed_ray_masks[ray] = ray.collision_mask
+				ray.collision_mask = 0
+				ray.force_raycast_update()
 		return
-	var head_origin := hmd.global_position
-	var head_direction := -hmd.global_basis.z.normalized()
-	var hand_available := is_instance_valid(right_controller) and right_controller.get_is_active()
-	var shooting := hand_available and _lucid_has_projectile_item()
-	var attacking := hand_available and &"attack" in lucid_routed_actions.values()
-	var placing := hand_available and _lucid_held_item_uses_script(LUCID_BLOCK_PLACEMENT_SCRIPTS)
-	var hand_pose := right_controller.global_transform if hand_available else Transform3D.IDENTITY
+
+	var shooting := lucid_playing and _lucid_has_projectile_item()
+	var attacking := lucid_playing and &"attack" in lucid_routed_actions.values()
+	var hand_pose := right_controller.global_transform
 	var hand_direction := -hand_pose.basis.z.normalized()
 	var hand_origin := _lucid_hand_guide_origin(hand_pose)
 	var hand_marker := lucid_player.get("hand") as Node3D if shooting or attacking else null
@@ -676,15 +698,8 @@ func _lucid_update_gameplay_aim() -> void:
 		var ray := lucid_rays[i]
 		if not is_instance_valid(ray):
 			continue
-		var uses_hand: bool = attacking or placing or (shooting and ray.name == &"AimRayCast3D")
-		var origin := hand_origin if uses_hand else head_origin
-		var direction := hand_direction if uses_hand else head_direction
-		var endpoint := origin + direction * lucid_ray_lengths[i]
-		if is_instance_valid(gun_ray) and not uses_hand and ray.name == &"InteractRayCast3D":
-			# The gun reads this start position. Keep the interaction endpoint on gaze.
-			origin = hand_origin
-		_lucid_align_targeting_node(ray, origin)
-		ray.target_position = ray.to_local(endpoint)
+		_lucid_align_targeting_node(ray, hand_origin)
+		ray.target_position = ray.to_local(hand_origin + hand_direction * lucid_ray_lengths[i])
 		ray.force_raycast_update()
 
 func _lucid_firing_gun_ray(held: Node3D) -> RayCast3D:
@@ -708,7 +723,7 @@ func _lucid_restore_targeting_transforms(active: Array) -> void:
 		lucid_targeting_transforms.erase(node)
 
 func _lucid_update_aiming_line() -> void:
-	if not lucid_playing or not is_instance_valid(right_controller) or not right_controller.get_is_active():
+	if not lucid_playing or not _lucid_right_hand_tracked():
 		if is_instance_valid(lucid_aiming_line):
 			lucid_aiming_line.hide()
 		return
@@ -733,13 +748,45 @@ func _lucid_place_hand_line(hand_pose: Transform3D) -> void:
 	var world_scale := XRServer.world_scale
 	var direction := -hand_pose.basis.z.normalized()
 	var start := _lucid_hand_guide_origin(hand_pose)
-	var length := 3.048 * world_scale
+	var length := _lucid_guide_length(start, direction, 3.048 * world_scale)
+	if length <= 0.0001:
+		lucid_aiming_line.hide()
+		return
 	var mesh := lucid_aiming_line.mesh as CylinderMesh
 	lucid_aiming_line.global_transform = Transform3D(
 		Basis(Quaternion(Vector3.UP, direction)).scaled_local(Vector3(world_scale, length / mesh.height, world_scale)),
 		start + direction * length * 0.5
 	)
 	lucid_aiming_line.show()
+
+func _lucid_guide_length(start: Vector3, direction: Vector3, default_length: float) -> float:
+	if not is_instance_valid(lucid_player):
+		return default_length
+	var held := lucid_player.get("held_item") as Node3D
+	if not is_instance_valid(held) or held.scene_file_path != LUCID_MUDRA_SCENE:
+		return default_length
+	var reach := float(held.get("max_distance"))
+	if reach <= 0.0:
+		return default_length
+	if not is_instance_valid(lucid_mudra_ray):
+		lucid_mudra_ray = RayCast3D.new()
+		lucid_mudra_ray.name = "LucidMudraPreviewRay"
+		lucid_mudra_ray.enabled = false
+		lucid_mudra_ray.collision_mask = LUCID_HOOK_MASK
+		add_child(lucid_mudra_ray)
+	if lucid_mudra_player != lucid_player:
+		lucid_mudra_player = lucid_player
+		lucid_mudra_ray.clear_exceptions()
+		lucid_mudra_ray.add_exception(lucid_player)
+		var own_area := lucid_player.get_node_or_null("%InteractArea3D") as CollisionObject3D
+		if is_instance_valid(own_area):
+			lucid_mudra_ray.add_exception(own_area)
+	lucid_mudra_ray.global_position = start
+	lucid_mudra_ray.target_position = lucid_mudra_ray.to_local(start + direction * reach)
+	lucid_mudra_ray.force_raycast_update()
+	if lucid_mudra_ray.is_colliding():
+		return start.distance_to(lucid_mudra_ray.get_collision_point())
+	return reach
 
 func _lucid_update_compact_hotbar(panel: Node3D) -> void:
 	if not lucid_playing or not lucid_ui_hidden or not is_instance_valid(panel):
@@ -873,7 +920,7 @@ func lucid_route_right_trigger(value: float) -> bool:
 	if is_instance_valid(lucid_player) and not _lucid_has_projectile_item():
 		if lucid_player.get("can_interact_with_block") == true or lucid_player.get("can_interact_using_item") == true:
 			action = &"interact"
-	_lucid_set_routed_action(&"trigger", value >= threshold, action)
+	_lucid_set_routed_action(&"trigger", value >= threshold and _lucid_right_hand_tracked(), action)
 	return true
 
 func lucid_route_right_grip(pressed: bool) -> bool:
@@ -881,7 +928,7 @@ func lucid_route_right_grip(pressed: bool) -> bool:
 		_lucid_set_routed_action(&"grip", false, &"")
 		return false
 	var action := &"interact" if _lucid_has_projectile_item() else &"attack"
-	_lucid_set_routed_action(&"grip", pressed, action)
+	_lucid_set_routed_action(&"grip", pressed and _lucid_right_hand_tracked(), action)
 	return true
 
 func _lucid_set_routed_action(source: StringName, pressed: bool, action: StringName) -> void:
@@ -1249,3 +1296,35 @@ func _lucid_update_native_hand_sprite() -> bool:
 		lucid_hand_sprite.name = "LucidAnimatedHand"
 		right_controller.add_child(lucid_hand_sprite)
 	return lucid_hand_sprite.update_hand(lucid_native_hand, variant, hmd, left_controller)
+
+const LUCID_FRACTAL_SHADER_PATHS := [
+	"res://main/fractal/shader/block_fractal.gdshader",
+	"res://main/fractal/shader/simple_fractal.gdshader",
+	"res://main/fractal/shader/shape_modulus_fractal.gdshader",
+]
+const LUCID_FRACTAL_MONO_TRANSFORM := "ray_dir = normalize(inverse(MODEL_MATRIX) * vec4(ray_dir, 0.0)).xyz;"
+const LUCID_FRACTAL_STEREO_TRANSFORM := """
+	// Forward+ supplies the ray from this eye in VIEW and its displacement in EYE_OFFSET.
+	if (dot(EYE_OFFSET, EYE_OFFSET) > 0.0) {
+		ray_pos += (INV_VIEW_MATRIX * vec4(EYE_OFFSET, 0.0)).xyz;
+		ray_dir = (INV_VIEW_MATRIX * vec4(-VIEW, 0.0)).xyz;
+	}
+	"""
+
+var lucid_fractal_shaders: Array[Shader] = []
+
+func _lucid_patch_fractal_stereo() -> void:
+	for path in LUCID_FRACTAL_SHADER_PATHS:
+		if not ResourceLoader.exists(path, "Shader"):
+			continue
+		var shader := load(path) as Shader
+		if shader != null:
+			var code := shader.code
+			var origin := code.find("vec3 ray_pos = -CAMERA_POSITION_WORLD;")
+			if origin == -1 or code.contains(LUCID_FRACTAL_STEREO_TRANSFORM.strip_edges()):
+				continue
+			var transform_at := code.find(LUCID_FRACTAL_MONO_TRANSFORM, origin)
+			if transform_at >= origin and transform_at - origin < 600:
+				# Patch the shared shader in memory so scene materials keep their settings.
+				shader.code = code.insert(transform_at, LUCID_FRACTAL_STEREO_TRANSFORM)
+				lucid_fractal_shaders.append(shader)
